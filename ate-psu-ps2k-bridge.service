@@ -7,14 +7,14 @@
 #   sudo udevadm control --reload-rules && sudo udevadm trigger
 #   sudo cp ate-psu-ps2k-bridge.service /etc/systemd/system/
 #   sudo systemctl daemon-reload
-#   sudo systemctl enable psu-ps2k-bridge
-#   sudo systemctl start  psu-ps2k-bridge
+#   sudo systemctl enable ate-psu-ps2k-bridge
+#   sudo systemctl start  ate-psu-ps2k-bridge
 #
 # Management:
-#   sudo systemctl status  psu-ps2k-bridge
-#   sudo systemctl restart psu-ps2k-bridge
-#   sudo journalctl -u psu-ps2k-bridge -f      # live log tail
-#   sudo journalctl -u psu-ps2k-bridge -n 50   # last 50 lines
+#   sudo systemctl status  ate-psu-ps2k-bridge
+#   sudo systemctl restart ate-psu-ps2k-bridge
+#   sudo journalctl -u ate-psu-ps2k-bridge -f      # live log tail
+#   sudo journalctl -u ate-psu-ps2k-bridge -n 50   # last 50 lines
 
 [Unit]
 Description=EA-PS2000B TCP/SCPI Bridge

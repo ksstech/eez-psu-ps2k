@@ -135,22 +135,22 @@ fi
 echo "[8/10] Installing ate-psu-ps2k-bridge.service..."
 sudo cp "$SCRIPT_DIR/ate-psu-ps2k-bridge.service" /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable psu-ps2k-bridge
+sudo systemctl enable ate-psu-ps2k-bridge
 # restart, not start: on a redeploy the service is already running, and
 # `start` on an already-active unit is a no-op — it would leave the old
 # code running under the new files on disk without ever loading them.
-sudo systemctl restart psu-ps2k-bridge
+sudo systemctl restart ate-psu-ps2k-bridge
 sleep 2
-STATUS=$(systemctl is-active psu-ps2k-bridge 2>/dev/null || echo "unknown")
+STATUS=$(systemctl is-active ate-psu-ps2k-bridge 2>/dev/null || echo "unknown")
 echo "  Service status: $STATUS"
 if [ "$STATUS" != "active" ]; then
     echo "  ERROR: Service did not start. Log:"
-    sudo journalctl -u psu-ps2k-bridge -n 20 --no-pager
+    sudo journalctl -u ate-psu-ps2k-bridge -n 20 --no-pager
     exit 1
 fi
 
 # 9. Monitor service + timer
-echo "[9/10] Installing psu-ps2k-monitor service + timer..."
+echo "[9/10] Installing ate-psu-ps2k-monitor service + timer..."
 sudo cp "$SCRIPT_DIR/ate-psu-ps2k-monitor.service" /etc/systemd/system/
 sudo cp "$SCRIPT_DIR/ate-psu-ps2k-monitor.timer"   /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -180,14 +180,14 @@ echo ""
 echo "════════════════════════════════════════════════════════"
 echo "  Deploy complete"
 echo ""
-echo "  Bridge  : $(systemctl is-active psu-ps2k-bridge)"
+echo "  Bridge  : $(systemctl is-active ate-psu-ps2k-bridge)"
 echo "  Monitor : $(systemctl is-active ate-psu-ps2k-monitor.timer) (timer)"
 echo "  Device  : $(ls -la /dev/ate-psu-ps2k 2>/dev/null || echo 'not found')"
 echo ""
 echo "  Useful commands:"
-echo "    sudo journalctl -u psu-ps2k-bridge -f"
-echo "    journalctl -t psu-ps2k-monitor -n 20"
-echo "    sudo systemctl status psu-ps2k-bridge"
+echo "    sudo journalctl -u ate-psu-ps2k-bridge -f"
+echo "    journalctl -t ate-psu-ps2k-monitor -n 20"
+echo "    sudo systemctl status ate-psu-ps2k-bridge"
 echo ""
 echo "  Old scripts backed up at: /home/vh/psu_ps2k.bak/"
 echo "  Safe to delete once everything is verified working."

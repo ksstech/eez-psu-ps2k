@@ -49,7 +49,7 @@ The installer:
 4. Installs a udev rule creating a stable `/dev/ate-psu-ps2k` symlink and
    disabling USB autosuspend — both immune to `ttyACMx` renumbering and
    the "idle period" failure mode
-5. Installs and enables the `psu-ps2k-bridge` systemd service
+5. Installs and enables the `ate-psu-ps2k-bridge` systemd service
 6. Starts the service immediately
 
 After installation the bridge starts automatically every boot.
@@ -144,8 +144,8 @@ sudo cp ate-psu-ps2k-bridge.service /etc/systemd/system/
 sudo nano /etc/systemd/system/ate-psu-ps2k-bridge.service
 
 sudo systemctl daemon-reload
-sudo systemctl enable psu-ps2k-bridge   # start at boot
-sudo systemctl start  psu-ps2k-bridge   # start now
+sudo systemctl enable ate-psu-ps2k-bridge   # start at boot
+sudo systemctl start  ate-psu-ps2k-bridge   # start now
 ```
 
 ---
@@ -154,22 +154,22 @@ sudo systemctl start  psu-ps2k-bridge   # start now
 
 ```bash
 # Status
-sudo systemctl status psu-ps2k-bridge
+sudo systemctl status ate-psu-ps2k-bridge
 
 # Live log
-sudo journalctl -u psu-ps2k-bridge -f
+sudo journalctl -u ate-psu-ps2k-bridge -f
 
 # Last 50 log lines
-sudo journalctl -u psu-ps2k-bridge -n 50
+sudo journalctl -u ate-psu-ps2k-bridge -n 50
 
 # Restart (e.g. after config change)
-sudo systemctl restart psu-ps2k-bridge
+sudo systemctl restart ate-psu-ps2k-bridge
 
 # Stop
-sudo systemctl stop psu-ps2k-bridge
+sudo systemctl stop ate-psu-ps2k-bridge
 
 # Disable auto-start at boot
-sudo systemctl disable psu-ps2k-bridge
+sudo systemctl disable ate-psu-ps2k-bridge
 ```
 
 ---
@@ -220,7 +220,7 @@ IgnoredDevices=232e/18
 sudo systemctl start virtualhere
 sudo journalctl -u virtualhere -n 10 --no-pager
 # The PS2000B line should now be absent from the "Found" device list
-sudo systemctl restart psu-ps2k-bridge
+sudo systemctl restart ate-psu-ps2k-bridge
 ```
 
 ---
@@ -235,6 +235,17 @@ Find the RPi's IP: `hostname -I` or check your router's DHCP table.
 
 For a stable address, assign a static IP or DHCP reservation to the RPi's
 MAC address in your router.
+
+### One controller at a time (bridge 1.1.0)
+
+The bridge locks to one client: EEZ Studio while its connection is open, or
+another controller such as the ate-pdu (`LOCK PDU-<mac>`). A second client
+gets `ERR:Locked by <name>` for every command except `*IDN?`, `LOCK?`,
+`INFO?`, `BRIDGE:VERS?` and `DEV?`. To hand the PSU over, close the EEZ Studio
+connection, or switch the other controller's link off. Who holds it:
+```bash
+python3 -c "import socket; s=socket.create_connection(('127.0.0.1',5025),5); s.sendall(b'LOCK?\n'); print(s.recv(256).decode().strip())"
+```
 
 ---
 
@@ -302,7 +313,7 @@ result without relying on the device's internal tracking mechanism at all.
 
 **Service fails to start — serial port not found**
 ```bash
-sudo journalctl -u psu-ps2k-bridge -n 20
+sudo journalctl -u ate-psu-ps2k-bridge -n 20
 # Look for: "Device not found: /dev/ate-psu-ps2k"
 ls -la /dev/ate-psu-ps2k
 # If missing: the PS2000B isn't connected/powered, or the udev rule isn't
@@ -313,7 +324,7 @@ lsusb | grep -i "232e"   # confirm the device is visible to the kernel at all
 
 **Permission denied on serial port**
 ```bash
-sudo journalctl -u psu-ps2k-bridge -n 5
+sudo journalctl -u ate-psu-ps2k-bridge -n 5
 # Look for: "PermissionError: [Errno 13] Permission denied"
 # Fix: confirm user is in dialout group
 groups $USER
@@ -338,10 +349,10 @@ it. Two distinct causes seen in practice, in order of likelihood:
    or hub replug. The `/dev/ate-psu-ps2k` udev symlink solves this — if for
    any reason the bridge is pointing at a hardcoded ttyACMx path:
    ```bash
-   sudo systemctl cat psu-ps2k-bridge | grep ExecStart
-   sudo systemctl edit --full psu-ps2k-bridge   # fix it
+   sudo systemctl cat ate-psu-ps2k-bridge | grep ExecStart
+   sudo systemctl edit --full ate-psu-ps2k-bridge   # fix it
    sudo systemctl daemon-reload
-   sudo systemctl restart psu-ps2k-bridge
+   sudo systemctl restart ate-psu-ps2k-bridge
    ```
 
 **PS2000B repeatedly connects and disconnects in `dmesg`**
@@ -364,9 +375,9 @@ Key is IgnoredDevices (not ExcludeDevices), format is 232e/18 (not 232e:0018).
 **EEZ connects but `*IDN?` times out**
 ```
 The bridge is running but not responding fast enough.
-Check: sudo journalctl -u psu-ps2k-bridge -f
+Check: sudo journalctl -u ate-psu-ps2k-bridge -f
 Common cause: previous crashed session left the serial port in a bad state.
-Fix: sudo systemctl restart psu-ps2k-bridge
+Fix: sudo systemctl restart ate-psu-ps2k-bridge
 ```
 
 **Works for a few days then stops responding (idle-period failure)**

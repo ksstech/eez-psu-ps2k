@@ -7,7 +7,7 @@
 #    - Running temporarily without systemd
 #    - Debugging (output goes directly to terminal)
 #
-#  For production use: sudo systemctl start psu-ps2k-bridge
+#  For production use: sudo systemctl start ate-psu-ps2k-bridge
 #  (the systemd service starts automatically at boot and restarts on crash)
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -27,7 +27,7 @@ echo " TCP address : $BIND_HOST:$TCP_PORT"
 echo " Script dir  : $SCRIPT_DIR"
 echo ""
 echo " NOTE: This is the manual fallback. For production use:"
-echo "   sudo systemctl start psu-ps2k-bridge"
+echo "   sudo systemctl start ate-psu-ps2k-bridge"
 echo ""
 echo " Press Ctrl-C to stop."
 echo ""

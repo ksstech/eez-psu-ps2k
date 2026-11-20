@@ -11,6 +11,10 @@ Test stages (in order — stops at first failure):
   4. CH1 V/I read         — MEAS:ALL? 1 returns parseable values
   5. CH2 V/I read         — MEAS:ALL? 2 returns parseable values
 
+Bridge 1.1.0 exclusive lock: while another client holds the bridge (EEZ Studio,
+the ate-pdu), MEAS:ALL? answers "ERR:Locked by <name>". The bridge and the EA
+are then in use, so stages 4 and 5 pass with "held by <name>" instead of values.
+
 Usage:
   # Run once (exit 0 = all OK, exit 1 = failure):
   python3 psu-ps2k-monitor.py
@@ -26,8 +30,8 @@ Deployment:
   ate-psu-ps2k-monitor.timer → ate-psu-ps2k-monitor.service.
 
   Results are viewable with:
-    journalctl -t psu-ps2k-monitor -f
-    journalctl -t psu-ps2k-monitor -n 50
+    journalctl -t ate-psu-ps2k-monitor -f
+    journalctl -t ate-psu-ps2k-monitor -n 50
 """
 
 import argparse
@@ -43,7 +47,7 @@ DEFAULT_HOST      = '127.0.0.1'   # bridge on same machine
 DEFAULT_PORT      = 5025
 DEFAULT_TIMEOUT   = 5.0           # seconds per TCP operation
 DEVICE_SYMLINK    = '/dev/ate-psu-ps2k'
-SYSLOG_TAG        = 'psu-ps2k-monitor'
+SYSLOG_TAG        = 'ate-psu-ps2k-monitor'
 
 
 # ── Logging ───────────────────────────────────────────────────────────────────
@@ -145,6 +149,12 @@ def run_check(host: str, port: int, timeout: float) -> bool:
         stage = 'ch1-read'
         try:
             resp = _query(sock, 'MEAS:ALL? 1', timeout)
+            if resp.startswith('ERR:Locked by '):
+                held = resp[len('ERR:Locked by '):]
+                ok(stage, f'held by {held}')
+                ok('ch2-read', f'held by {held}')
+                _log(syslog.LOG_NOTICE, f'Health check PASSED  bridge held by {held}')
+                return True
             if resp.startswith('ERR'):
                 fail(stage, f'bridge error: {resp}')
                 return False

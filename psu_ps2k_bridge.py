@@ -15,6 +15,22 @@ Deployment modes
   The systemd service on the RPi starts this automatically at boot with the
   correct arguments. psu-ps2k-bridge.sh is a manual fallback for testing.
 
+Exclusive lock (1.1.0)
+──────────────────────
+  One client controls the PSU at a time. A free bridge locks to the first
+  client that sends any command except the read-only *IDN?, LOCK?, INFO?,
+  BRIDGE:VERS? and DEV?. The lock ends when that client disconnects or sends
+  UNLOCK. While it is held, every other client gets  ERR:Locked by <name>
+  for every command except those five.
+  EEZ Studio needs no change: its connection holds the lock while it is open.
+
+  LOCK <name>                        take the lock with a name (1..32 printable
+                                     characters, no comma), or rename your own lock
+  UNLOCK                             free the lock (holder only)
+  LOCK?                              holder name, or NONE
+  BRIDGE:VERS?                       bridge version, e.g. 1.1.0
+  DEV?                               1 = the EA answers on the serial link now, 0 = not
+
 Supported commands
 ──────────────────
   *IDN?
@@ -28,6 +44,9 @@ Supported commands
   OUTP <ch>,<ON|OFF|1|0>
   CONF <ch>,<v>,<a>
   CONF:OUTP <ch>,<v>,<a>,<ON|OFF>
+  CONF:SAFE <ch>,<ovp>,<ocp>,<v>,<a>,<ON|OFF>      OVP, OCP, then V, I, then output, in
+                                                   that order (refused if v > ovp; the
+                                                   output step runs only if all before it worked)
   CONF:BOTH <v1>,<a1>,<ON|OFF>,<v2>,<a2>,<ON|OFF>  both channels, one round-trip
   OUTP:BOTH <ON|OFF>,<ON|OFF>                       both outputs, one round-trip
   OVP:BOTH  <v1>,<v2>                               set OVP both channels
@@ -42,6 +61,8 @@ Supported commands
   MEAS:VOLT? <ch>                    actual voltage
   MEAS:CURR? <ch>                    actual current draw (not the limit)
   MEAS:ALL? <ch>                     v,i,on,mode,tracking
+  MEAS:STAT:BOTH?                    v,i,on,mode,trk,ovp,ocp,opp,otp,remote per channel,
+                                     channels joined by |  (mode CC or CV; flags 1/0)
   STAT? <ch>                         full status as JSON
   SETP? <ch>                         v_set,i_set,on,tracking
   VOLT:SET? <ch>                     programmed voltage setpoint
@@ -59,7 +80,7 @@ Supported commands
   INFO?                              device info as JSON
 """
 
-__version__ = '1.0.9'
+__version__ = '1.1.0'
 
 import argparse
 import json
@@ -83,6 +104,22 @@ _RECONNECT_COOLDOWN = 5.0
 # never runs and the lazy reconnect path would not fire.
 _WATCHDOG_INTERVAL = 20.0
 
+# Commands any client may send while another client holds the exclusive lock.
+# None of them changes the PSU; none of them takes a free lock.
+_LOCK_FREE = ('*IDN?', 'LOCK?', 'INFO?', 'BRIDGE:VERS?', 'DEV?')
+
+# TCP keepalive on client sockets: a client that dies without a FIN (power cut,
+# Wi-Fi loss) is detected after about 10 + 3 x 5 = 25 s, which also frees its lock.
+_KEEP_IDLE_S  = 10
+_KEEP_INTVL_S = 5
+_KEEP_CNT     = 3
+
+
+class _Client:
+    """One TCP connection. Its default lock name is its peer address."""
+    def __init__(self, addr: tuple):
+        self.name = f'{addr[0]}:{addr[1]}'
+
 
 class EaBridge:
     def __init__(self, serial_port: str):
@@ -90,6 +127,8 @@ class EaBridge:
         self.lock = threading.Lock()
         self._idn = 'EA Elektro-Automatik,PS 2342-06B,000000,V0.00'
         self._last_reconnect_attempt = 0.0
+        self._holder: _Client | None = None     # exclusive lock (under self.lock)
+        self._holder_name = ''
 
     def connect(self):
         if not os.path.exists(self.ps.port_name):
@@ -199,17 +238,74 @@ class EaBridge:
     def disconnect(self):
         self.ps.disconnect()
 
-    def dispatch(self, raw: str) -> str:
+    # ── Exclusive lock (caller holds self.lock) ───────────────────────────────
+
+    def release(self, client: '_Client'):
+        """The client disconnected: free its lock, if it holds it."""
+        if self._holder is client:
+            print(f'[Bridge] Lock released: {self._holder_name} (disconnected)', flush=True)
+            self._holder, self._holder_name = None, ''
+
+    def _lock_check(self, cmd: str, upper: str, client: '_Client') -> str | None:
+        """Lock commands and the lock rule. Returns a reply, or None to go on."""
+        if upper == 'LOCK?':
+            return self._holder_name if self._holder else 'NONE'
+        if upper == 'LOCK' or upper.startswith('LOCK '):
+            name = cmd[4:].strip()
+            if not (1 <= len(name) <= 32) or ',' in name or not name.isprintable():
+                return 'ERR:Bad arguments - name of 1..32 printable characters, no comma'
+            if self._holder is not None and self._holder is not client:
+                return f'ERR:Locked by {self._holder_name}'
+            self._holder, self._holder_name = client, name
+            print(f'[Bridge] Lock taken: {name} ({client.name})', flush=True)
+            return '0'
+        if upper == 'UNLOCK':
+            if self._holder is not None and self._holder is not client:
+                return f'ERR:Locked by {self._holder_name}'
+            if self._holder is client:
+                print(f'[Bridge] Lock released: {self._holder_name} (UNLOCK)', flush=True)
+            self._holder, self._holder_name = None, ''
+            return '0'
+        if upper in _LOCK_FREE:
+            return None
+        if self._holder is None:                 # the first controlling command takes a free lock
+            self._holder, self._holder_name = client, client.name
+            print(f'[Bridge] Lock taken: {client.name} (first command)', flush=True)
+        elif self._holder is not client:
+            return f'ERR:Locked by {self._holder_name}'
+        return None
+
+    def dispatch(self, raw: str, client: '_Client | None' = None) -> str:
+        """One command line -> one reply line. client None = a local caller: no lock rule."""
         cmd   = raw.strip()
         upper = cmd.upper()
         if not cmd:
             return ''
 
         try:
+            if client is not None:
+                resp = self._lock_check(cmd, upper, client)
+                if resp is not None:
+                    return resp
+
             # ── Identification ────────────────────────────────────────────
             # *IDN? returns the cached value — no serial I/O, always works.
             if upper == '*IDN?':
                 return self._idn
+
+            if upper == 'BRIDGE:VERS?':
+                return __version__
+
+            # DEV?: a live query, because the cached *IDN? and an open port
+            # cannot tell whether the EA answers (it may be off or unplugged).
+            if upper == 'DEV?':
+                if not self.ps.is_connected and not self._reconnect():
+                    return '0'
+                try:
+                    self.ps.get_actual(1)
+                    return '1'
+                except EaProtocolError:
+                    return '0'
 
             # All commands below require a live serial connection.
             # If the port was closed by a previous I/O error, attempt reconnect.
@@ -278,6 +374,24 @@ class EaBridge:
             if upper.startswith('CONF:OUTP '):
                 a = _args(cmd)
                 self.ps.configure(int(a[0]), float(a[1]), float(a[2]), _on(a[3]))
+                return '0'
+
+            if upper.startswith('CONF:SAFE '):
+                # The safe write order (ate-pdu-ext6ch scpi-plan section 9):
+                # OVP, OCP, then voltage and current, then the output. It runs
+                # under bridge.lock, so no other client acts between the steps.
+                # A step that fails raises: the steps after it (the output last)
+                # are not run.
+                a = _args(cmd)
+                if len(a) != 6:
+                    return 'ERR:Bad arguments - CONF:SAFE <ch>,<ovp>,<ocp>,<v>,<a>,<ON|OFF>'
+                ch = int(a[0])
+                ovp, ocp, v, i = float(a[1]), float(a[2]), float(a[3]), float(a[4])
+                if v > ovp:
+                    return f'ERR:Bad arguments - v {v:g} > ovp {ovp:g}'
+                self.ps.set_ovp(ch, ovp)
+                self.ps.set_ocp(ch, ocp)
+                self.ps.configure(ch, v, i, _on(a[5]))
                 return '0'
 
             if upper.startswith('CONF:BOTH '):
@@ -352,6 +466,18 @@ class EaBridge:
                     return (f'{d["v"]:.4f},{d["i"]:.4f},'
                             f'{"1" if d["on"] else "0"},{mode},{trk}')
                 return f'{_fmt(d1)}|{_fmt(d2)}'
+
+            if upper == 'MEAS:STAT:BOTH?':
+                # One poll line for both channels: the MEAS:BOTH? fields plus the
+                # protection and remote flags of STAT? (no JSON to parse).
+                # Returns: v,i,on,mode,trk,ovp,ocp,opp,otp,remote|<same for CH2>
+                def _fmt_stat(d: dict) -> str:
+                    f = lambda k: '1' if d[k] else '0'
+                    return (f'{d["v"]:.4f},{d["i"]:.4f},{f("on")},'
+                            f'{"CC" if d["CC"] else "CV"},{f("tracking")},'
+                            f'{f("OVP")},{f("OCP")},{f("OPP")},{f("OTP")},{f("remote")}')
+                d1, d2 = self.ps.get_actual_both()
+                return f'{_fmt_stat(d1)}|{_fmt_stat(d2)}'
 
             if upper.startswith('STAT?'):
                 d = self.ps.get_actual(int(_arg(cmd, 0)))
@@ -429,6 +555,18 @@ def _on(s: str) -> bool:
 
 # ── TCP server ────────────────────────────────────────────────────────────────
 
+def _keepalive(conn: socket.socket):
+    """SO_KEEPALIVE with short timers where the OS has the options (Linux, Windows 10+)."""
+    conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for opt, val in (('TCP_KEEPIDLE', _KEEP_IDLE_S), ('TCP_KEEPINTVL', _KEEP_INTVL_S),
+                     ('TCP_KEEPCNT', _KEEP_CNT)):
+        if hasattr(socket, opt):
+            try:
+                conn.setsockopt(socket.IPPROTO_TCP, getattr(socket, opt), val)
+            except OSError:
+                pass
+
+
 def _handle_client(conn: socket.socket, addr: tuple, bridge: EaBridge):
     # flush=True on all three prints in this function: under systemd stdout is a
     # pipe, so it is block-buffered and these lines surfaced in journalctl late,
@@ -437,6 +575,8 @@ def _handle_client(conn: socket.socket, addr: tuple, bridge: EaBridge):
     print(f'[Bridge] Client connected: {addr[0]}:{addr[1]}', flush=True)
     # Disable Nagle so responses are flushed immediately (no batching delay).
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    _keepalive(conn)
+    client = _Client(addr)
     buf = ''
     try:
         # 100 ms timeout: if a command arrives without a trailing \n (some SCPI
@@ -450,7 +590,7 @@ def _handle_client(conn: socket.socket, addr: tuple, bridge: EaBridge):
             except socket.timeout:
                 if buf.strip():
                     with bridge.lock:
-                        resp = bridge.dispatch(buf.strip())
+                        resp = bridge.dispatch(buf.strip(), client)
                     buf = ''
                     if resp:
                         # errors='replace', not strict: a stray non-ASCII
@@ -472,7 +612,7 @@ def _handle_client(conn: socket.socket, addr: tuple, bridge: EaBridge):
                 line = line.strip('\r').strip()
                 if line:
                     with bridge.lock:
-                        resp = bridge.dispatch(line)
+                        resp = bridge.dispatch(line, client)
                     if resp:
                         try:
                             conn.sendall((resp + '\n').encode('ascii', errors='replace'))
@@ -481,6 +621,8 @@ def _handle_client(conn: socket.socket, addr: tuple, bridge: EaBridge):
     except Exception as exc:
         print(f'[Bridge] Client {addr} error: {exc}', flush=True)
     finally:
+        with bridge.lock:
+            bridge.release(client)
         try:
             conn.close()
         except OSError:

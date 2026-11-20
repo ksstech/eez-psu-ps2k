@@ -111,11 +111,28 @@ All commands are newline-terminated ASCII, sent over TCP (default port
 5025). Channel numbers are `1` or `2` (CH3 is fixed 5V, no remote interface
 on this hardware).
 
+**Exclusive lock** (bridge 1.1.0) — one client controls the PSU at a time
+```
+LOCK <name>                        take the lock with a name (1..32 printable chars, no comma)
+UNLOCK                             free the lock (holder only)
+LOCK?                              holder name, or NONE
+```
+A free bridge also locks to the first client that sends any other command
+than the read-only `*IDN?`, `LOCK?`, `INFO?`, `BRIDGE:VERS?`, `DEV?`; its
+name is then its `ip:port`. The lock ends when the holder disconnects (TCP
+keepalive finds a dead peer in about 25 s) or sends `UNLOCK`. Every other
+client gets `ERR:Locked by <name>` for all but those five commands. EEZ Studio
+needs no change: its open connection holds the lock. Close it (or the other
+client) to hand the PSU over. The health-check monitor reports a held bridge
+as "held by <name>", not as a failure.
+
 **Identification / reset**
 ```
 *IDN?                              cached device identification string
 *RST                                both channels → 0V / 0A / output off
 INFO?                               device info as JSON (nom voltage/current/type/firmware)
+BRIDGE:VERS?                        bridge version, e.g. 1.1.0
+DEV?                                1 = the EA answers on the serial link now, 0 = not
 ```
 
 **Single-channel**
@@ -127,6 +144,10 @@ CURR <ch>,<a>                      e.g. CURR 2,2.0
 OUTP <ch>,<ON|OFF|1|0>
 CONF <ch>,<v>,<a>                  set voltage + current limit
 CONF:OUTP <ch>,<v>,<a>,<ON|OFF>    set voltage + current limit + output in one call
+CONF:SAFE <ch>,<ovp>,<ocp>,<v>,<a>,<ON|OFF>
+                                   OVP, OCP, then V and I, then output, in that order and
+                                   with no other client between the steps; refused if
+                                   v > ovp; a failed step stops the rest (output last)
 OVP <ch>,<v>  /  OVP? <ch>         over-voltage protection: set / read
 OCP <ch>,<a>  /  OCP? <ch>         over-current protection: set / read
 MEAS:VOLT? <ch>                    actual voltage
@@ -143,6 +164,7 @@ CONF:BOTH <v1>,<a1>,<ON|OFF>,<v2>,<a2>,<ON|OFF>
 OUTP:BOTH <ON|OFF>,<ON|OFF>
 OVP:BOTH <v1>,<v2>   /   OCP:BOTH <i1>,<i2>
 MEAS:BOTH?                         v1,i1,on1,mode1,trk1|v2,i2,on2,mode2,trk2
+MEAS:STAT:BOTH?                    v,i,on,mode,trk,ovp,ocp,opp,otp,remote per channel, joined by |
 SETP:BOTH?                         v1_set,i1_set,on1,trk1|v2_set,i2_set,on2,trk2
 PROT:BOTH?                         ovp1,ocp1|ovp2,ocp2
 ```
@@ -228,6 +250,8 @@ for the full story of each):
 | Port never reconnected when idle (no client polling) | Background watchdog thread, independent of client activity | `psu_ps2k_bridge.py` |
 | EEZ Studio showing ~6s round-trips on some commands | Short (100ms) socket timeout + dispatch-on-timeout fallback, instead of waiting a long timeout for a missing trailing `\n` | `psu_ps2k_bridge.py` |
 | Response latency from TCP batching | `TCP_NODELAY` on every accepted client socket | `psu_ps2k_bridge.py` |
+| Two clients writing the PSU at once (EEZ Studio and an automated controller) | Exclusive lock per connection (`LOCK`/`UNLOCK`/`LOCK?`), freed on disconnect | `psu_ps2k_bridge.py` |
+| A client that dies without a FIN keeps its socket (and lock) open | TCP keepalive 10 s / 5 s / 3 probes on client sockets | `psu_ps2k_bridge.py` |
 | Live toast polling both channels = 2x round trips | `MEAS:BOTH?`/`CONF:BOTH`/etc. — one round trip for both channels | `psu_ps2k_bridge.py` |
 | VirtualHere and the bridge both claim the USB device | Documented `IgnoredDevices` exclusion (exact syntax matters) | [docs/psu-ps2k-rpi.md](docs/psu-ps2k-rpi.md#virtualhere-exclusion) |
 

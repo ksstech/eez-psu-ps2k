@@ -19,7 +19,7 @@ set -e   # exit on any error
 
 # ── Configuration — edit if needed ───────────────────────────────────────────
 INSTALL_DIR="/opt/ate-psu-ps2k"
-SERVICE_NAME="psu-ps2k-bridge"
+SERVICE_NAME="ate-psu-ps2k-bridge"
 TCP_PORT="5025"
 BIND_HOST="0.0.0.0"
 SERIAL_PORT="/dev/ate-psu-ps2k"   # set by udev rule in step 5
