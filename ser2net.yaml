@@ -1,0 +1,15 @@
+%YAML 1.1
+---
+# /etc/ser2net.yaml (vh-rp5 / 192.168.1.6)
+# EA-PS 2342-06B OpenFW native SCPI-99 raw TCP <-> USB CDC passthrough (Option B2).
+# Zero protocol translation. Opens /dev/ate-psu-ps2k only while a TCP client is
+# connected, allowing VirtualHere (vh-rp5) to attach the PSU whenever :5025 is idle.
+
+connection: &ate-psu-ps2k
+  accepter: tcp(nodelay=true),5025
+  enable: on
+  timeout: 0
+  connector: serialdev,/dev/ate-psu-ps2k,115200n81,local
+  options:
+    kickolduser: false
+    max-connections: 1

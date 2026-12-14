@@ -1,40 +1,13 @@
 # /etc/udev/rules.d/99-ate-psu-ps2k.rules
 #
-# EA Elektro-Automatik PS 2000B series — USB device: VID 232e PID 0018
+# EA Elektro-Automatik PS 2000B series (OpenFW) — USB device: VID 232e PID 0018
 #
-# This file does two things:
-#   1. Disables USB autosuspend for the device so it stays responsive
-#      after the system has been idle for hours or days (the main cause
-#      of the "connects but scripts stop working" failure after idle periods).
-#   2. Creates a stable /dev/ate-psu-ps2k symlink based on VID:PID, so the
-#      bridge script always finds the device regardless of which /dev/ttyACMx
-#      number the kernel assigns (ttyACM numbers shift when the device is on
-#      a USB hub and enumeration order changes across reboots or replug events).
-#
-# Installation:
-#   sudo cp 99-ate-psu-ps2k.rules /etc/udev/rules.d/
-#   sudo udevadm control --reload-rules
-#   sudo udevadm trigger
-#   ls -la /dev/ate-psu-ps2k      # should now exist → ttyACMx
-#   cat /sys/bus/usb/devices/*/power/control | grep -c on   # verify autosuspend off
-#
-# Verify VID:PID if hardware is ever swapped:
-#   lsusb | grep -i "EA Elektro\|232e"
-#   # Bus 003 Device 016: ID 232e:0018 EA Elektro-Automatik GmbH & Co. KG PS 2342-06B
-#
-# Replaces the old split files:
-#   99-ps2342.rules         (symlink only, wrong name)
-#   99-ea-ps2342-usb.rules  (autosuspend only)
+# 1. Disables USB autosuspend for all 232e:0018 enumerations (app + 0xB000 updater).
+# 2. Creates /dev/ate-psu-ps2k ONLY for the SCPI app (Serial="PS2342OPEN"),
+#    so ser2net never races with the 0xB000 updater (Serial="UPDATER1").
 
-# Rule 1: Disable autosuspend when the USB device is added
-#
-# Naming: added 2026-11-16, phase 3 of the subsystem naming migration
-# (ate-esp-testbed docs/NAMES-SERVICES-PLAN.md). The old rule 99-ea-ps2k-port.rules
-# was removed in phase 5 the same day, so this is the only rule that
-# creates a symlink for this device.
 ACTION=="add", SUBSYSTEM=="usb", ATTRS{idVendor}=="232e", ATTRS{idProduct}=="0018", \
     ATTR{power/control}="on"
 
-# Rule 2: Create stable tty symlink /dev/ate-psu-ps2k
-SUBSYSTEM=="tty", ATTRS{idVendor}=="232e", ATTRS{idProduct}=="0018", \
+SUBSYSTEM=="tty", ATTRS{idVendor}=="232e", ATTRS{idProduct}=="0018", ATTRS{serial}=="PS2342OPEN", \
     SYMLINK+="ate-psu-ps2k"
