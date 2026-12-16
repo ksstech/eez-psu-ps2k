@@ -1,7 +1,10 @@
 # eez-psu-ps2k
 
-> **2026-12-14 RPi5 (`vh-rp5`) OpenFW Migration (Option B2 — Native SCPI-99):**  
-> With the bench EA-PS 2342-06B running `ate-psu-ea-ps2k` OpenFW (`0.5.5,5.08,5.08,0.2.0`), the legacy Python binary-protocol bridge (`ate-psu-ps2k-bridge.service`, `ate-psu-ps2k-monitor.*`, `/opt/ate-psu-ps2k/`) has been retired from `vh-rp5`.  
+> **Looking for Native SCPI-99 Without Middleware?**  
+> See our open-source bare-metal firmware replacement **[`ksstech/ate-psu-ea-ps2k`](https://github.com/ksstech/ate-psu-ea-ps2k)** ([Release `v0.5.6`](https://github.com/ksstech/ate-psu-ea-ps2k/releases/tag/v0.5.6)): adds **native IEEE 488.2 / SCPI-99 directly over USB CDC**, **13-bit PWM (`5.9 mV` LSB, up from stock 10-bit `46.5 mV`)**, **4 mV DMM-verified quadratic calibration**, programmable slew/power-foldback, `< 360 ms` cold boot, and a hands-free USB updater — **100% reversible to stock** (`PS2000T` bootloader & factory calibration untouched).
+>
+> **RPi5 (`vh-rp5`) OpenFW Migration (Option B2 — Native SCPI-99):**  
+> With the bench EA-PS 2342-06B running [`ate-psu-ea-ps2k`](https://github.com/ksstech/ate-psu-ea-ps2k) OpenFW (`0.5.6,5.08,5.08,0.2.1`), the legacy Python binary-protocol bridge (`ate-psu-ps2k-bridge.service`, `ate-psu-ps2k-monitor.*`, `/opt/ate-psu-ps2k/`) has been retired from `vh-rp5`.  
 > The RPi5 now runs **Option B2** (dual one-at-a-time native SCPI transport):
 > - **TCP (`vh-rp5:5025`):** `ser2net` (`ser2net.yaml` → `/etc/ser2net.yaml`), raw `tcp(nodelay=true),5025` ↔ `/dev/ate-psu-ps2k` (`115200n81,local`, `max-connections: 1`, `kickolduser: false`, open-on-connect, zero protocol translation).
 > - **USB (VirtualHere `vh-rp5:7575`):** `232e/18` removed from `IgnoredDevices` in `/usr/local/etc/virtualhere/config.ini` (keep client Auto-Use **OFF**; disconnect `:5025` / `PSU:LINK OFF` before VirtualHere `USE`).
